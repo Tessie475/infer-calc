@@ -6,6 +6,8 @@ Give it a Hugging Face model and a GPU. It tells you whether the model fits, how
 
 **Try it in your browser:** https://tessie475.github.io/infer-calc/
 
+Want to understand the maths behind these numbers? Read my plain-English guide: [How AI models are served](https://tessie475.hashnode.dev/how-ai-models-are-served).
+
 It only downloads two small files that describe the model (`config.json` and the safetensors index), never the weights.
 
 ## Example
