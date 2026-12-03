@@ -1,6 +1,7 @@
 // infer-calc sizes a Hugging Face model on a GPU before you pay for one.
 //
 //	infer-calc Qwen/Qwen2.5-7B-Instruct --gpu l4 --users 50
+//	infer-calc serve   (opens the web page on http://localhost:8080)
 package main
 
 import (
@@ -12,7 +13,7 @@ import (
 	"strings"
 
 	"github.com/Tessie475/infer-calc/internal/calc"
-	"github.com/Tessie475/infer-calc/internal/hf"
+	"github.com/Tessie475/infer-calc/internal/sizing"
 )
 
 func main() {
@@ -23,6 +24,9 @@ func main() {
 }
 
 func run(args []string) error {
+	if len(args) > 0 && args[0] == "serve" {
+		return serve(args[1:])
+	}
 	fs := flag.NewFlagSet("infer-calc", flag.ContinueOnError)
 	gpuName := fs.String("gpu", "h100", "GPU to size for: "+strings.Join(gpuKeys(), ", "))
 	dtype := fs.String("dtype", "", "pretend the weights are in this format: fp32, bf16, fp16, fp8, int8, int4 (default: the model's own files)")
@@ -69,49 +73,11 @@ func run(args []string) error {
 		return fmt.Errorf("unknown --kv-dtype %q", *kvDtype)
 	}
 
-	cfg, err := hf.FetchConfig(model)
+	info, err := sizing.Lookup(model, *dtype)
 	if err != nil {
 		return err
 	}
 
-	params, byFormat, err := hf.Params(model)
-	if err != nil {
-		return err
-	}
-
-	var weights float64
-	var source, format string
-	if *dtype != "" {
-		b, ok := calc.BytesPerWeight[strings.ToLower(*dtype)]
-		if !ok {
-			return fmt.Errorf("unknown --dtype %q", *dtype)
-		}
-		weights = calc.WeightsBytes(params, b)
-		format = strings.ToUpper(*dtype)
-		source = fmt.Sprintf("%s weights × %g bytes", billions(params), b)
-	} else {
-		format = cfg.TorchDtype
-		size, err := hf.FetchTotalSize(model)
-		switch {
-		case err == nil:
-			weights = float64(size)
-			source = "total_size in model.safetensors.index.json"
-		case errors.Is(err, hf.ErrNotFound):
-			for f, n := range byFormat {
-				weights += float64(n) * hf.BytesForFormat(f)
-			}
-			source = "parameter count × bytes per weight"
-		default:
-			return err
-		}
-	}
-
-	m := calc.Model{
-		WeightsBytes: weights,
-		Layers:       cfg.Layers,
-		KVHeads:      cfg.KVHeads,
-		HeadDim:      cfg.HeadDim,
-	}
 	s := calc.Settings{
 		GPU:          gpu,
 		ContextLen:   *context,
@@ -121,18 +87,18 @@ func run(args []string) error {
 		Users:        *users,
 		PricePerHour: *price,
 	}
-	r := calc.Estimate(m, s)
-	report(model, params, format, source, m, s, r)
+	r := calc.Estimate(info.Model, s)
+	report(info, s, r)
 	return nil
 }
 
-func report(model string, params int64, format, source string, m calc.Model, s calc.Settings, r calc.Result) {
-	g := s.GPU
-	fmt.Printf("\n%s on %s (%g GB, %s GB/s)\n\n", model, g.Name, g.CapacityGB, commas(int64(g.BandwidthGBs)))
+func report(info sizing.Info, s calc.Settings, r calc.Result) {
+	g, m := s.GPU, info.Model
+	fmt.Printf("\n%s on %s (%g GB, %s GB/s)\n\n", info.ID, g.Name, g.CapacityGB, commas(int64(g.BandwidthGBs)))
 
 	fmt.Println("Model")
-	row("Weights", fmt.Sprintf("%s (%s)", billions(params), format), "")
-	row("Size", fmt.Sprintf("%.2f GB", r.WeightsGB), source)
+	row("Weights", fmt.Sprintf("%s (%s)", billions(info.Params), info.Format), "")
+	row("Size", fmt.Sprintf("%.2f GB", r.WeightsGB), info.Source)
 
 	fmt.Println("\nFit")
 	row("Server may use", fmt.Sprintf("%.2f GB", r.UsableGB), fmt.Sprintf("%g GB × %g", g.CapacityGB, s.GPUUtil))

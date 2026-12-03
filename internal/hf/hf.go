@@ -1,13 +1,10 @@
-// Package hf downloads the small files that describe a model from Hugging Face.
+// Package hf reads the small files that describe a model from Hugging Face.
 package hf
 
 import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"os"
-	"time"
 )
 
 type Config struct {
@@ -22,33 +19,17 @@ type Config struct {
 
 var ErrNotFound = errors.New("not found")
 
-var ErrGated = errors.New("this model is gated: accept its licence on huggingface.co, then set HF_TOKEN")
+var ErrGated = errors.New("model not found or gated: check the id, and for gated models (like Llama) accept the licence on huggingface.co and set HF_TOKEN")
 
-var client = &http.Client{Timeout: 30 * time.Second}
+// Get downloads a URL. http.go sets it for the command line; wasm/main.go sets it for the browser.
+var Get func(url string) ([]byte, error)
 
 func getJSON(url string, v any) error {
-	req, err := http.NewRequest("GET", url, nil)
+	body, err := Get(url)
 	if err != nil {
 		return err
 	}
-	if tok := os.Getenv("HF_TOKEN"); tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case 200:
-		return json.NewDecoder(resp.Body).Decode(v)
-	case 401, 403:
-		return ErrGated
-	case 404:
-		return ErrNotFound
-	default:
-		return fmt.Errorf("%s: HTTP %d", url, resp.StatusCode)
-	}
+	return json.Unmarshal(body, v)
 }
 
 func FetchConfig(model string) (Config, error) {
@@ -96,6 +77,19 @@ func Params(model string) (total int64, byFormat map[string]int64, err error) {
 		return 0, nil, errors.New("Hugging Face has no parameter count for this model (it may not use safetensors)")
 	}
 	return info.Safetensors.Total, info.Safetensors.Parameters, nil
+}
+
+// StatusError turns an HTTP status code into one of the errors above.
+func StatusError(url string, status int) error {
+	switch status {
+	case 200:
+		return nil
+	case 401, 403:
+		return ErrGated
+	case 404:
+		return ErrNotFound
+	}
+	return fmt.Errorf("%s: HTTP %d", url, status)
 }
 
 func BytesForFormat(name string) float64 {

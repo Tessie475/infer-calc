@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>infer-calc</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --panel: #ffffff; --ink: #1d1f24; --muted: #646a75; --line: #e2e0d9;
+    --accent: #1f6f5c; --accent-soft: #d8ece5;
+    --weights: #e39b2d; --working: #7b8494; --kv: #1f8a70; --kv-free: #a9d8c8; --reserved: #d4d1c8;
+    --bad: #b8402f; --bad-soft: #f6dcd6;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #15171b; --panel: #1e2126; --ink: #eceae4; --muted: #9aa0aa; --line: #30343b;
+      --accent: #5cc4a3; --accent-soft: #1f3a32;
+      --weights: #e7a640; --working: #808a9b; --kv: #3fb08f; --kv-free: #2a5a4b; --reserved: #3a3e45;
+      --bad: #ee7b68; --bad-soft: #43231e;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif; }
+  header { max-width: 1100px; margin: 0 auto; padding: 28px 16px 8px; }
+  header h1 { margin: 0; font-size: 24px; }
+  header p { margin: 4px 0 0; color: var(--muted); }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid;
+    grid-template-columns: 320px 1fr; gap: 20px; align-items: start; }
+  @media (max-width: 820px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+  label { display: block; font-weight: 600; font-size: 13px; margin: 16px 0 6px; }
+  label:first-child { margin-top: 0; }
+  .hint { color: var(--muted); font-weight: 400; }
+  input, select { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--bg); color: var(--ink); font: inherit; }
+  input[type=range] { padding: 0; accent-color: var(--accent); }
+  .examples { margin-top: 6px; font-size: 12px; color: var(--muted); }
+  .examples button, button.link { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0 4px 0 0; font: inherit; }
+  button.link { padding: 0; text-decoration: underline; }
+  .gpus { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .gpus button { border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 8px;
+    padding: 8px 4px; cursor: pointer; font: inherit; font-size: 13px; font-weight: 600; }
+  .gpus button small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
+  .gpus button.on { border-color: var(--accent); background: var(--accent-soft); }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row input[type=number] { width: 90px; flex: none; }
+
+  .verdict { padding: 20px; border-radius: 12px; background: var(--accent-soft); margin-bottom: 16px; }
+  .verdict.bad { background: var(--bad-soft); }
+  .verdict .big { font-size: 28px; font-weight: 700; }
+  .verdict .sub { color: var(--muted); }
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
+  @media (max-width: 560px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .tile .v { font-size: 20px; font-weight: 700; }
+  .tile .k { font-size: 12px; color: var(--muted); }
+
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  .bar { display: flex; height: 34px; border-radius: 8px; overflow: hidden; position: relative; background: var(--reserved); }
+  .bar div { height: 100%; transition: width .25s; }
+  .limit { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--bad); }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; font-size: 13px; }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px;
+    margin-right: 6px; background: var(--c); }
+
+  ol.steps { list-style: none; padding: 0; margin: 0; counter-reset: s; }
+  ol.steps li { counter-increment: s; padding: 12px 0 12px 40px; border-top: 1px solid var(--line); position: relative; }
+  ol.steps li:first-child { border-top: 0; }
+  ol.steps li::before { content: counter(s); position: absolute; left: 0; top: 12px; width: 26px; height: 26px;
+    border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 700;
+    display: grid; place-items: center; font-size: 13px; }
+  .steps b { display: block; }
+  .steps .why { color: var(--muted); font-size: 13px; }
+  .steps code { display: block; font-family: var(--mono); font-size: 13px; margin-top: 4px; overflow-x: auto; }
+  .steps code strong { color: var(--accent); }
+  .err { color: var(--bad); }
+  .loading { opacity: .55; transition: opacity .2s; }
+</style>
+</head>
+<body>
+<header>
+  <h1>infer-calc</h1>
+  <p>Size an AI model on a GPU before you pay for one.</p>
+</header>
+
+<main>
+  <form class="panel" id="form" onsubmit="return false">
+    <label for="model">Model <span class="hint">(Hugging Face id)</span></label>
+    <input id="model" value="Qwen/Qwen2.5-7B-Instruct" spellcheck="false">
+    <div class="examples">Try:
+      <button type="button" data-m="Qwen/Qwen2.5-1.5B-Instruct">1.5B</button>
+      <button type="button" data-m="Qwen/Qwen2.5-7B-Instruct">7B</button>
+      <button type="button" data-m="Qwen/Qwen2.5-14B-Instruct">14B</button>
+      <button type="button" data-m="Qwen/Qwen2.5-32B-Instruct">32B</button>
+    </div>
+
+    <label>GPU</label>
+    <div class="gpus" id="gpus"></div>
+
+    <label for="dtype">Weights format</label>
+    <select id="dtype">
+      <option value="">Model's own files</option>
+      <option value="fp32">FP32 · 4 bytes</option>
+      <option value="bf16">BF16 · 2 bytes</option>
+      <option value="fp8">FP8 · 1 byte</option>
+      <option value="int4">4-bit · 0.5 bytes</option>
+    </select>
+
+    <label for="kvDtype">KV cache format</label>
+    <select id="kvDtype">
+      <option value="bf16">BF16 · 2 bytes</option>
+      <option value="fp8">FP8 · 1 byte</option>
+    </select>
+
+    <label for="context">Chat length <span class="hint">(tokens per request)</span></label>
+    <div class="row">
+      <input id="contextRange" type="range" min="512" max="32768" step="512" value="4096">
+      <input id="context" type="number" min="1" value="4096">
+    </div>
+
+    <label for="users">Users at the same time</label>
+    <input id="users" type="number" min="0" value="50">
+
+    <label for="price">Price per GPU per hour <span class="hint">($, optional)</span></label>
+    <input id="price" type="number" min="0" step="0.01" placeholder="e.g. 0.70">
+  </form>
+
+  <section id="out">
+    <div class="verdict" id="verdict"><div class="big">…</div></div>
+
+    <div class="tiles">
+      <div class="tile"><div class="v" id="tWeights">–</div><div class="k">Model size</div></div>
+      <div class="tile"><div class="v" id="tSpeed">–</div><div class="k">Tokens/s for one user</div></div>
+      <div class="tile"><div class="v" id="tReq">–</div><div class="k">KV cache per request</div></div>
+      <div class="tile"><div class="v" id="tPer">–</div><div class="k">Requests per GPU</div></div>
+    </div>
+
+    <div class="panel" style="margin-bottom:16px">
+      <h2 id="barTitle">Inside one GPU</h2>
+      <div class="bar" id="bar"></div>
+      <div class="legend" id="legend"></div>
+    </div>
+
+    <div class="panel">
+      <h2>How it's worked out</h2>
+      <ol class="steps" id="steps"></ol>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const fmt = (n, d = 0) => Number(n).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+let gpu = "l4", timer, latest = 0;
+const api = {};
+
+// Use the local Go server if there is one (infer-calc serve).
+// Otherwise (GitHub Pages) load the Go code compiled to WebAssembly and run it here.
+async function connect() {
+  try {
+    const res = await fetch("api/gpus");
+    if (res.ok) {
+      const gpus = await res.json();
+      api.gpus = async () => gpus;
+      api.estimate = async q => {
+        const r = await fetch("api/estimate?" + new URLSearchParams(q));
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error);
+        return d;
+      };
+      return;
+    }
+  } catch {}
+  await new Promise((ok, bad) => {
+    const s = document.createElement("script");
+    s.src = "wasm_exec.js"; s.onload = ok; s.onerror = bad;
+    document.head.append(s);
+  });
+  const go = new Go();
+  const bytes = await (await fetch("calc.wasm")).arrayBuffer();
+  const { instance } = await WebAssembly.instantiate(bytes, go.importObject);
+  go.run(instance);
+  api.gpus = async () => JSON.parse(inferCalcGPUs());
+  api.estimate = async q => JSON.parse(await inferCalcEstimate(JSON.stringify(q)));
+}
+
+async function init() {
+  $("verdict").innerHTML = `<div class="big">Loading…</div>`;
+  await connect();
+  const gpus = await api.gpus();
+  const order = ["t4", "l4", "a100", "h100"];
+  $("gpus").innerHTML = order.filter(k => gpus[k]).map(k =>
+    `<button type="button" data-g="${k}" class="${k === gpu ? "on" : ""}">${k.toUpperCase()}
+      <small>${gpus[k].CapacityGB} GB</small></button>`).join("");
+
+  $("gpus").onclick = e => {
+    const b = e.target.closest("button"); if (!b) return;
+    gpu = b.dataset.g;
+    document.querySelectorAll(".gpus button").forEach(x => x.classList.toggle("on", x === b));
+    update();
+  };
+  document.addEventListener("click", e => {
+    const b = e.target.closest("button[data-m]"); if (!b) return;
+    $("model").value = b.dataset.m; update();
+  });
+  $("contextRange").oninput = () => { $("context").value = $("contextRange").value; update(); };
+  $("context").oninput = () => { $("contextRange").value = $("context").value; update(); };
+  ["model", "dtype", "kvDtype", "users", "price"].forEach(id => $(id).addEventListener("input", update));
+  update();
+}
+
+function update() {
+  clearTimeout(timer);
+  timer = setTimeout(load, 250);
+}
+
+async function load() {
+  const q = {
+    model: $("model").value.trim(), gpu, dtype: $("dtype").value, kvDtype: $("kvDtype").value,
+    context: Number($("context").value) || 0, users: Number($("users").value) || 0, price: Number($("price").value) || 0,
+  };
+  const id = ++latest;
+  $("out").classList.add("loading");
+  try {
+    const data = await api.estimate(q);
+    if (id === latest) render(data);
+  } catch (e) {
+    if (id !== latest) return;
+    const hint = /gated/.test(e.message)
+      ? `<div class="sub">Gated model? Try an open copy, like <button type="button" class="link" data-m="unsloth/Llama-3.1-8B-Instruct">unsloth/Llama-3.1-8B-Instruct</button></div>` : "";
+    $("verdict").className = "verdict bad";
+    $("verdict").innerHTML = `<div class="big">Can't size this model</div><div class="err">${escapeHTML(e.message)}</div>${hint}`;
+  }
+  if (id === latest) $("out").classList.remove("loading");
+}
+
+function render(d) {
+  const r = d.result, s = d.settings, g = d.gpu;
+  const users = s.Users;
+
+  // Verdict
+  const v = $("verdict");
+  if (!r.Fits) {
+    v.className = "verdict bad";
+    v.innerHTML = `<div class="big">Doesn't fit on one ${g.Name}</div>
+      <div class="sub">The weights plus a working area need more than the ${fmt(r.UsableGB, 1)} GB the server can use. Try a smaller format, a bigger GPU, or split the model across GPUs.</div>`;
+  } else if (users > 0) {
+    const cost = s.PricePerHour > 0
+      ? ` · $${fmt(r.CostPerHour, 2)} an hour · $${fmt(r.CostPerHour * 730)} a month` : "";
+    v.className = "verdict";
+    v.innerHTML = `<div class="big">${r.GPUsNeeded} × ${g.Name}</div>
+      <div class="sub">for ${fmt(users)} users at the same time${cost}</div>`;
+  } else {
+    v.className = "verdict";
+    v.innerHTML = `<div class="big">Fits on one ${g.Name}</div>
+      <div class="sub">Add a number of users to see how many GPUs you need.</div>`;
+  }
+
+  // Tiles
+  $("tWeights").textContent = fmt(r.WeightsGB, 2) + " GB";
+  $("tSpeed").textContent = fmt(r.DecodeTokensSec);
+  $("tReq").textContent = fmt(r.KVBytesPerReq / 1e6, 1) + " MB";
+  $("tPer").textContent = r.Fits ? fmt(r.MaxRequestsPerGPU) : "0";
+
+  // Memory bar for one GPU
+  const cap = g.CapacityGB, reserved = cap * (1 - s.GPUUtil);
+  const onThisGPU = r.Fits ? (users > 0 ? Math.min(r.MaxRequestsPerGPU, Math.ceil(users / r.GPUsNeeded)) : r.MaxRequestsPerGPU) : 0;
+  const kvUsed = onThisGPU * r.KVBytesPerReq / 1e9;
+  const kvFree = Math.max(0, r.KVBudgetGB - kvUsed);
+  const over = r.WeightsGB + s.WorkingGB - r.UsableGB;
+  const total = r.Fits ? cap : Math.max(cap, r.WeightsGB + s.WorkingGB);
+  const parts = r.Fits ? [
+    ["Weights", r.WeightsGB, "--weights"],
+    ["Working area", s.WorkingGB, "--working"],
+    [`KV cache for ${fmt(onThisGPU)} requests`, kvUsed, "--kv"],
+    ["Free KV space", kvFree, "--kv-free"],
+    ["Kept free (10%)", reserved, "--reserved"],
+  ] : [
+    ["Weights", r.WeightsGB, "--weights"],
+    ["Working area", s.WorkingGB, "--working"],
+  ];
+  $("barTitle").textContent = `Inside one ${g.Name} (${cap} GB)`;
+  $("bar").innerHTML = parts.map(([, gb, c]) =>
+    `<div style="width:${(gb / total) * 100}%;background:var(${c})"></div>`).join("") +
+    (r.Fits ? "" : `<div class="limit" style="left:${(r.UsableGB / total) * 100}%"></div>`);
+  $("legend").innerHTML = parts.filter(p => p[1] > 0.005).map(([name, gb, c]) =>
+    `<span style="--c:var(${c})">${name} · ${fmt(gb, 2)} GB</span>`).join("") +
+    (r.Fits ? "" : `<span style="--c:var(--bad)">Server limit ${fmt(r.UsableGB, 2)} GB${over > 0 ? `, over by ${fmt(over, 2)} GB` : ", no room for a request"}</span>`);
+
+  // Steps
+  const weightsSum = d.source.startsWith("total_size")
+    ? `${fmt(d.params / 1e9, 2)} billion weights in ${d.format} = <strong>${fmt(r.WeightsGB, 2)} GB</strong> (exact size from the model's files)`
+    : `${d.source} = <strong>${fmt(r.WeightsGB, 2)} GB</strong>`;
+  const steps = [
+    ["Model size", "A model is a list of numbers. Size = number of weights × bytes per weight.", weightsSum],
+    ["Room the server can use", "Servers like vLLM use 90% of the GPU's memory and leave the rest free.",
+      `${cap} GB × ${s.GPUUtil} = <strong>${fmt(r.UsableGB, 2)} GB</strong>`],
+    ["Left for the KV cache", "Take out the weights and a working area for the maths. What's left holds conversations.",
+      `${fmt(r.UsableGB, 2)} − ${fmt(r.WeightsGB, 2)} − ${s.WorkingGB} = <strong>${fmt(r.KVBudgetGB, 2)} GB</strong>`],
+    ["Speed for one user", "Every token reads every weight once, so memory speed sets the pace.",
+      `${fmt(g.BandwidthGBs)} GB/s ÷ ${fmt(r.WeightsGB, 2)} GB = <strong>${fmt(r.DecodeTokensSec)} tokens a second</strong>`],
+    ["KV cache per request", "Each token stores a key and a value in every layer, for every KV head.",
+      `2 × ${d.layers} layers × ${d.kvHeads} KV heads × ${d.headDim} × ${s.KVBytes} bytes = <strong>${fmt(r.KVBytesPerToken)} bytes per token</strong><br>` +
+      `${fmt(r.KVBytesPerToken)} × ${fmt(s.ContextLen)} tokens = <strong>${fmt(r.KVBytesPerReq / 1e6, 1)} MB per request</strong>`],
+    ["Requests per GPU", "How many full-length requests fit in the space left. Rounded down: half a request can't run.",
+      r.Fits ? `${fmt(r.KVBudgetGB, 2)} GB ÷ ${fmt(r.KVBytesPerReq / 1e6, 1)} MB = <strong>${fmt(r.MaxRequestsPerGPU)}</strong>`
+             : `<strong>0</strong>: there's no room left after the weights`],
+  ];
+  if (users > 0 && r.Fits) {
+    steps.push(["GPUs needed", "Each GPU holds its own copy of the model, so memory doesn't add up across GPUs. Rounded up.",
+      `${fmt(users)} users ÷ ${fmt(r.MaxRequestsPerGPU)} per GPU = <strong>${r.GPUsNeeded} GPUs</strong>` +
+      (s.PricePerHour > 0 ? `<br>${r.GPUsNeeded} × $${fmt(s.PricePerHour, 2)} = <strong>$${fmt(r.CostPerHour, 2)} an hour</strong>` : "")]);
+  }
+  $("steps").innerHTML = steps.map(([t, why, sum]) =>
+    `<li><b>${t}</b><span class="why">${why}</span><code>${sum}</code></li>`).join("");
+}
+
+function escapeHTML(s) {
+  return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+init();
+</script>
+</body>
+</html>

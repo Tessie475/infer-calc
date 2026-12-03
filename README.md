@@ -4,6 +4,8 @@ Size an AI model on a GPU before you pay for one.
 
 Give it a Hugging Face model and a GPU. It tells you whether the model fits, how fast it can answer one person, how many requests it can hold at once, and how many GPUs you need for your users. Every line shows the sum behind it, so you can check it on paper.
 
+**Try it in your browser:** https://tessie475.github.io/infer-calc/
+
 It only downloads two small files that describe the model (`config.json` and the safetensors index), never the weights.
 
 ## Example
@@ -45,7 +47,27 @@ go build -o infer-calc .
 ./infer-calc Qwen/Qwen2.5-7B-Instruct --gpu l4 --users 50
 ```
 
-Gated models such as Llama need you to accept the licence on huggingface.co and create a read token:
+## The web page
+
+Run it on your own machine:
+
+```bash
+./infer-calc serve
+```
+
+Then open http://localhost:8080. Pick a model, a GPU, a format, the chat length and the number of users; it updates as you change them. It shows the answer, a picture of what fills one GPU's memory, and every step of the sum.
+
+The public version on GitHub Pages runs the same Go code in your browser, compiled to WebAssembly. There's no server: the browser reads the model's description files from Hugging Face and does the maths itself. Every push to `main` rebuilds it (`.github/workflows/pages.yml`). To build it yourself:
+
+```bash
+make site
+```
+
+The site goes in `dist/`.
+
+## Gated models
+
+Gated models such as Llama need you to accept the licence on huggingface.co and create a read token. This works on the command line and with `serve`, but not on the public site, which never handles tokens. There, use an open copy such as `unsloth/Llama-3.1-8B-Instruct`, which has the same files.
 
 ```bash
 export HF_TOKEN=hf_your_token
@@ -108,11 +130,14 @@ For Llama 3.1 8B this is 2 × 32 × 8 × 128 × 2 = 131,072 bytes, which is 128 
 ## Project layout
 
 ```
-main.go                     reads the flags, downloads the model info, prints the report
-internal/calc/calc.go       every formula, with no network calls
-internal/calc/gpus.go       the GPU table and bytes per format
-internal/calc/calc_test.go  tests that check the formulas against hand-worked numbers
-internal/hf/hf.go           downloads config.json, the safetensors index and the parameter count
+main.go                     the command line: reads the flags and prints the report
+serve.go                    the local web server: the page and /api/estimate
+wasm/main.go                the browser build: the same code, compiled to WebAssembly
+web/index.html              the web page, used by both
+internal/calc/              every formula, the GPU table, and the tests
+internal/sizing/            looks a model up and runs the estimate (shared by all three)
+internal/hf/                reads config.json, the safetensors index and the parameter count
+Makefile                    make test, make build, make site
 ```
 
-Run the tests with `go test ./...`.
+Run the tests with `make test`.
