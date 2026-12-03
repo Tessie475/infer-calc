@@ -29,7 +29,7 @@ func run(args []string) error {
 	}
 	fs := flag.NewFlagSet("infer-calc", flag.ContinueOnError)
 	gpuName := fs.String("gpu", "h100", "GPU to size for: "+strings.Join(gpuKeys(), ", "))
-	dtype := fs.String("dtype", "", "pretend the weights are in this format: fp32, bf16, fp16, fp8, int8, int4 (default: the model's own files)")
+	dtype := fs.String("dtype", "", "pretend the weights are in this format: fp32, bf16, fp16, fp8, int8, int4, int2 (default: the model's own files)")
 	kvDtype := fs.String("kv-dtype", "bf16", "format of the KV cache")
 	context := fs.Int("context", 4096, "tokens per request to plan for (prompt + answer)")
 	util := fs.Float64("gpu-util", 0.9, "share of GPU memory the server may use (vLLM's default)")
@@ -114,7 +114,7 @@ func report(info sizing.Info, s calc.Settings, r calc.Result) {
 
 	fmt.Println("\nKV cache")
 	row("Per token", fmt.Sprintf("%s bytes", commas(int64(r.KVBytesPerToken))),
-		fmt.Sprintf("2 × %d layers × %d KV heads × %d head size × %g bytes", m.Layers, m.KVHeads, m.HeadDim, s.KVBytes))
+		fmt.Sprintf("2 × %d KV layers × %d KV heads × %d head size × %g bytes", m.Layers, m.KVHeads, m.HeadDim, s.KVBytes))
 	row("Per request", fmt.Sprintf("%.1f MB", r.KVBytesPerReq/1e6), fmt.Sprintf("× %s tokens", commas(int64(s.ContextLen))))
 	row("Requests at once", fmt.Sprintf("%d per GPU", r.MaxRequestsPerGPU), fmt.Sprintf("%.2f GB ÷ %.1f MB, rounded down", r.KVBudgetGB, r.KVBytesPerReq/1e6))
 
@@ -129,6 +129,9 @@ func report(info sizing.Info, s calc.Settings, r calc.Result) {
 				row("", fmt.Sprintf("$%s a month", commas(int64(r.CostPerHour*730))), "× 730 hours")
 			}
 		}
+	}
+	for _, n := range info.Notes {
+		fmt.Println("\nNote:", n)
 	}
 	fmt.Println()
 }

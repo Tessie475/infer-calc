@@ -5,16 +5,45 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 type Config struct {
-	Layers     int     `json:"num_hidden_layers"`
-	Heads      int     `json:"num_attention_heads"`
-	KVHeads    int     `json:"num_key_value_heads"`
-	HiddenSize int     `json:"hidden_size"`
-	HeadDim    int     `json:"head_dim"`
-	TorchDtype string  `json:"torch_dtype"`
-	TextConfig *Config `json:"text_config"`
+	Layers     int      `json:"num_hidden_layers"`
+	Heads      int      `json:"num_attention_heads"`
+	KVHeads    int      `json:"num_key_value_heads"`
+	HiddenSize int      `json:"hidden_size"`
+	HeadDim    int      `json:"head_dim"`
+	TorchDtype string   `json:"torch_dtype"`
+	LayerTypes []string `json:"layer_types"`
+	TextConfig *Config  `json:"text_config"`
+
+	KVLayers int `json:"-"` // layers that keep a KV cache (set by FetchConfig)
+}
+
+// ModelInfo is what the Hugging Face API says about a repo.
+type ModelInfo struct {
+	Safetensors struct {
+		Parameters map[string]int64 `json:"parameters"`
+		Total      int64            `json:"total"`
+	} `json:"safetensors"`
+	GGUF struct {
+		Total int64 `json:"total"`
+	} `json:"gguf"`
+	Tags []string `json:"tags"`
+}
+
+// BaseModel reads tags like "base_model:quantized:Qwen/Qwen3.8-27B".
+func (m ModelInfo) BaseModel() string {
+	for _, t := range m.Tags {
+		if rest, ok := strings.CutPrefix(t, "base_model:"); ok {
+			if i := strings.LastIndex(rest, ":"); i >= 0 {
+				rest = rest[i+1:]
+			}
+			return rest
+		}
+	}
+	return ""
 }
 
 var ErrNotFound = errors.New("not found")
@@ -47,6 +76,16 @@ func FetchConfig(model string) (Config, error) {
 	if c.HeadDim == 0 && c.Heads > 0 {
 		c.HeadDim = c.HiddenSize / c.Heads
 	}
+	c.KVLayers = c.Layers
+	if len(c.LayerTypes) > 0 {
+		// Hybrid models: linear-attention layers keep a small fixed state, not a growing KV cache.
+		c.KVLayers = 0
+		for _, t := range c.LayerTypes {
+			if strings.Contains(t, "attention") && !strings.Contains(t, "linear") {
+				c.KVLayers++
+			}
+		}
+	}
 	return c, nil
 }
 
@@ -63,20 +102,12 @@ func FetchTotalSize(model string) (int64, error) {
 	return idx.Metadata.TotalSize, nil
 }
 
-func Params(model string) (total int64, byFormat map[string]int64, err error) {
-	var info struct {
-		Safetensors struct {
-			Parameters map[string]int64 `json:"parameters"`
-			Total      int64            `json:"total"`
-		} `json:"safetensors"`
+func FetchInfo(model string) (ModelInfo, error) {
+	var m ModelInfo
+	if err := getJSON("https://huggingface.co/api/models/"+model, &m); err != nil {
+		return m, fmt.Errorf("model info: %w", err)
 	}
-	if err := getJSON("https://huggingface.co/api/models/"+model, &info); err != nil {
-		return 0, nil, fmt.Errorf("model info: %w", err)
-	}
-	if info.Safetensors.Total == 0 {
-		return 0, nil, errors.New("Hugging Face has no parameter count for this model (it may not use safetensors)")
-	}
-	return info.Safetensors.Total, info.Safetensors.Parameters, nil
+	return m, nil
 }
 
 // StatusError turns an HTTP status code into one of the errors above.

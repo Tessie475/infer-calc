@@ -22,4 +22,5 @@ var BytesPerWeight = map[string]float64{
 	"fp8":  1,
 	"int8": 1,
 	"int4": 0.5,
+	"int2": 0.25,
 }

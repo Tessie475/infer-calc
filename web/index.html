@@ -76,6 +76,10 @@
   .steps code { display: block; font-family: var(--mono); font-size: 13px; margin-top: 4px; overflow-x: auto; }
   .steps code strong { color: var(--accent); }
   .err { color: var(--bad); }
+  .notes:empty { display: none; }
+  .notes { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--weights);
+    border-radius: 10px; padding: 10px 14px; margin-bottom: 16px; font-size: 13px; }
+  .notes p { margin: 2px 0; }
   .loading { opacity: .55; transition: opacity .2s; }
 </style>
 </head>
@@ -106,6 +110,7 @@
       <option value="bf16">BF16 · 2 bytes</option>
       <option value="fp8">FP8 · 1 byte</option>
       <option value="int4">4-bit · 0.5 bytes</option>
+      <option value="int2">2-bit · 0.25 bytes</option>
     </select>
 
     <label for="kvDtype">KV cache format</label>
@@ -130,6 +135,9 @@
   <section id="out">
     <div class="verdict" id="verdict"><div class="big">…</div></div>
 
+    <div id="details">
+    <div class="notes" id="notes"></div>
+
     <div class="tiles">
       <div class="tile"><div class="v" id="tWeights">–</div><div class="k">Model size</div></div>
       <div class="tile"><div class="v" id="tSpeed">–</div><div class="k">Tokens/s for one user</div></div>
@@ -146,6 +154,7 @@
     <div class="panel">
       <h2>How it's worked out</h2>
       <ol class="steps" id="steps"></ol>
+    </div>
     </div>
   </section>
 </main>
@@ -230,6 +239,7 @@ async function load() {
     if (id !== latest) return;
     const hint = /gated/.test(e.message)
       ? `<div class="sub">Gated model? Try an open copy, like <button type="button" class="link" data-m="unsloth/Llama-3.1-8B-Instruct">unsloth/Llama-3.1-8B-Instruct</button></div>` : "";
+    $("details").hidden = true;
     $("verdict").className = "verdict bad";
     $("verdict").innerHTML = `<div class="big">Can't size this model</div><div class="err">${escapeHTML(e.message)}</div>${hint}`;
   }
@@ -239,6 +249,8 @@ async function load() {
 function render(d) {
   const r = d.result, s = d.settings, g = d.gpu;
   const users = s.Users;
+  $("details").hidden = false;
+  $("notes").innerHTML = (d.notes || []).map(n => `<p>${escapeHTML(n)}</p>`).join("");
 
   // Verdict
   const v = $("verdict");
@@ -293,6 +305,7 @@ function render(d) {
   const weightsSum = d.source.startsWith("total_size")
     ? `${fmt(d.params / 1e9, 2)} billion weights in ${d.format} = <strong>${fmt(r.WeightsGB, 2)} GB</strong> (exact size from the model's files)`
     : `${d.source} = <strong>${fmt(r.WeightsGB, 2)} GB</strong>`;
+  const kvLayers = d.layers === d.allLayers ? `${d.layers} layers` : `${d.layers} KV layers (of ${d.allLayers})`;
   const steps = [
     ["Model size", "A model is a list of numbers. Size = number of weights × bytes per weight.", weightsSum],
     ["Room the server can use", "Servers like vLLM use 90% of the GPU's memory and leave the rest free.",
@@ -302,7 +315,7 @@ function render(d) {
     ["Speed for one user", "Every token reads every weight once, so memory speed sets the pace.",
       `${fmt(g.BandwidthGBs)} GB/s ÷ ${fmt(r.WeightsGB, 2)} GB = <strong>${fmt(r.DecodeTokensSec)} tokens a second</strong>`],
     ["KV cache per request", "Each token stores a key and a value in every layer, for every KV head.",
-      `2 × ${d.layers} layers × ${d.kvHeads} KV heads × ${d.headDim} × ${s.KVBytes} bytes = <strong>${fmt(r.KVBytesPerToken)} bytes per token</strong><br>` +
+      `2 × ${kvLayers} × ${d.kvHeads} KV heads × ${d.headDim} × ${s.KVBytes} bytes = <strong>${fmt(r.KVBytesPerToken)} bytes per token</strong><br>` +
       `${fmt(r.KVBytesPerToken)} × ${fmt(s.ContextLen)} tokens = <strong>${fmt(r.KVBytesPerReq / 1e6, 1)} MB per request</strong>`],
     ["Requests per GPU", "How many full-length requests fit in the space left. Rounded down: half a request can't run.",
       r.Fits ? `${fmt(r.KVBudgetGB, 2)} GB ÷ ${fmt(r.KVBytesPerReq / 1e6, 1)} MB = <strong>${fmt(r.MaxRequestsPerGPU)}</strong>`

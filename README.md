@@ -125,6 +125,9 @@ For Llama 3.1 8B this is 2 × 32 × 8 × 128 × 2 = 131,072 bytes, which is 128 
 - **It sizes one GPU per copy of the model.** If the model doesn't fit on one GPU, it says so, but it doesn't yet work out how to split it across several (tensor parallelism).
 - **GPU figures are approximate**, from NVIDIA's datasheets. Cloud prices change by region, so pass your own with `--price`.
 - **It uses decimal GB (1 billion bytes).** vLLM's logs print GiB (1 GiB = 1.074 GB), so its numbers look about 7% smaller.
+- **GGUF repos** (the format Ollama and llama.cpp use) have no `config.json`, so infer-calc borrows the layers and heads from the base model the repo lists. A GGUF repo usually holds several quantisations, so it assumes 4-bit; pick a format to compare.
+- **Hybrid models** (some layers use linear attention) only count the layers that keep a KV cache. The small fixed state the other layers keep isn't counted.
+- **Repos that aren't a single model** (code, LoRA adapters, or several models in folders) can't be sized, and it says so.
 - **Already-quantised models** (GPTQ, AWQ) are measured from their real file size, which is right. Their parameter count can look odd, because several 4-bit weights are packed into one 32-bit number.
 
 ## Project layout
@@ -135,7 +138,7 @@ serve.go                    the local web server: the page and /api/estimate
 wasm/main.go                the browser build: the same code, compiled to WebAssembly
 web/index.html              the web page, used by both
 internal/calc/              every formula, the GPU table, and the tests
-internal/sizing/            looks a model up and runs the estimate (shared by all three)
+internal/sizing/            looks a model up and runs the estimate (shared by all three), with offline tests
 internal/hf/                reads config.json, the safetensors index and the parameter count
 Makefile                    make test, make build, make site
 ```

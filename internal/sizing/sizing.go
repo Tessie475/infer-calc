@@ -13,11 +13,13 @@ import (
 )
 
 type Info struct {
-	ID     string
-	Params int64
-	Format string
-	Source string
-	Model  calc.Model
+	ID          string
+	Params      int64
+	Format      string
+	Source      string
+	TotalLayers int
+	Notes       []string
+	Model       calc.Model
 }
 
 type Query struct {
@@ -31,16 +33,18 @@ type Query struct {
 }
 
 type Estimate struct {
-	Model    string        `json:"model"`
-	Params   int64         `json:"params"`
-	Format   string        `json:"format"`
-	Source   string        `json:"source"`
-	Layers   int           `json:"layers"`
-	KVHeads  int           `json:"kvHeads"`
-	HeadDim  int           `json:"headDim"`
-	GPU      calc.GPU      `json:"gpu"`
-	Settings calc.Settings `json:"settings"`
-	Result   calc.Result   `json:"result"`
+	Model     string        `json:"model"`
+	Params    int64         `json:"params"`
+	Format    string        `json:"format"`
+	Source    string        `json:"source"`
+	Notes     []string      `json:"notes"`
+	Layers    int           `json:"layers"`
+	AllLayers int           `json:"allLayers"`
+	KVHeads   int           `json:"kvHeads"`
+	HeadDim   int           `json:"headDim"`
+	GPU       calc.GPU      `json:"gpu"`
+	Settings  calc.Settings `json:"settings"`
+	Result    calc.Result   `json:"result"`
 }
 
 type fetched struct {
@@ -48,6 +52,8 @@ type fetched struct {
 	params    int64
 	byFormat  map[string]int64
 	totalSize int64
+	gguf      bool
+	base      string
 }
 
 // Cached so the web page doesn't re-download on every slider move.
@@ -58,16 +64,38 @@ func fetch(id string) (fetched, error) {
 		return f.(fetched), nil
 	}
 	var f fetched
-	var err error
-	if f.cfg, err = hf.FetchConfig(id); err != nil {
+	info, err := hf.FetchInfo(id)
+	if err != nil {
 		return f, err
 	}
-	if f.params, f.byFormat, err = hf.Params(id); err != nil {
+	f.params, f.byFormat = info.Safetensors.Total, info.Safetensors.Parameters
+
+	f.cfg, err = hf.FetchConfig(id)
+	switch {
+	case err == nil:
+	case errors.Is(err, hf.ErrNotFound) && info.GGUF.Total > 0:
+		// GGUF repos (llama.cpp, Ollama) have no config.json: borrow the base model's shape.
+		f.gguf, f.params, f.base = true, info.GGUF.Total, info.BaseModel()
+		if f.base == "" {
+			return f, errors.New("this is a GGUF repo with no base model listed, so its layers and heads are unknown")
+		}
+		if f.cfg, err = hf.FetchConfig(f.base); err != nil {
+			return f, fmt.Errorf("base model %s: %w", f.base, err)
+		}
+	case errors.Is(err, hf.ErrNotFound):
+		return f, errors.New("no config.json at the top of this repo, so it isn't a single model infer-calc can read. It may hold code, an adapter (LoRA), or several models in folders")
+	default:
 		return f, err
 	}
-	f.totalSize, err = hf.FetchTotalSize(id)
-	if err != nil && !errors.Is(err, hf.ErrNotFound) {
-		return f, err
+	if f.params == 0 {
+		return f, errors.New("Hugging Face has no parameter count for this model (it may not use safetensors)")
+	}
+
+	if !f.gguf {
+		f.totalSize, err = hf.FetchTotalSize(id)
+		if err != nil && !errors.Is(err, hf.ErrNotFound) {
+			return f, err
+		}
 	}
 	cache.Store(id, f)
 	return f, nil
@@ -79,7 +107,18 @@ func Lookup(id, dtype string) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	info := Info{ID: id, Params: f.params, Format: f.cfg.TorchDtype}
+	info := Info{ID: id, Params: f.params, Format: f.cfg.TorchDtype, TotalLayers: f.cfg.Layers}
+	if f.gguf {
+		info.Notes = append(info.Notes, fmt.Sprintf("GGUF repo: layers and heads come from its base model, %s.", f.base))
+		if dtype == "" {
+			dtype = "int4"
+			info.Notes = append(info.Notes, "A GGUF repo holds several quantisations, so this assumes 4-bit, as Ollama usually runs. Pick a format to compare.")
+		}
+	}
+	if f.cfg.KVLayers != f.cfg.Layers {
+		info.Notes = append(info.Notes, fmt.Sprintf("Only %d of %d layers keep a KV cache. The rest use linear attention, which keeps a small fixed state instead.", f.cfg.KVLayers, f.cfg.Layers))
+	}
+
 	var weights float64
 	switch {
 	case dtype != "":
@@ -101,7 +140,7 @@ func Lookup(id, dtype string) (Info, error) {
 	}
 	info.Model = calc.Model{
 		WeightsBytes: weights,
-		Layers:       f.cfg.Layers,
+		Layers:       f.cfg.KVLayers,
 		KVHeads:      f.cfg.KVHeads,
 		HeadDim:      f.cfg.HeadDim,
 	}
@@ -137,8 +176,8 @@ func Run(q Query) (Estimate, error) {
 		KVBytes: kvBytes, Users: max(q.Users, 0), PricePerHour: max(q.Price, 0),
 	}
 	return Estimate{
-		Model: info.ID, Params: info.Params, Format: info.Format, Source: info.Source,
-		Layers: info.Model.Layers, KVHeads: info.Model.KVHeads, HeadDim: info.Model.HeadDim,
+		Model: info.ID, Params: info.Params, Format: info.Format, Source: info.Source, Notes: info.Notes,
+		Layers: info.Model.Layers, AllLayers: info.TotalLayers, KVHeads: info.Model.KVHeads, HeadDim: info.Model.HeadDim,
 		GPU: gpu, Settings: s, Result: calc.Estimate(info.Model, s),
 	}, nil
 }
