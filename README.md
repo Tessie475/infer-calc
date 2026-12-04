@@ -146,3 +146,7 @@ Makefile                    make test, make build, make site
 ```
 
 Run the tests with `make test`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
